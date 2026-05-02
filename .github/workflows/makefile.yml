@@ -1,0 +1,153 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-os3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build mcc
+        uses: docker://sacredbanana/amiga-compiler:m68k-amigaos
+        with:
+          args: sh -c "cd mcc && make clean && make OS=os3"
+      - name: Build mcp
+        uses: docker://sacredbanana/amiga-compiler:m68k-amigaos
+        with:
+          args: sh -c "cd mcp && make clean && make OS=os3"
+      - name: Verify build products
+        run: |
+          set -e
+          ls mcc/bin_os3/HTMLview.mcc
+          ls mcc/bin_os3/SimpleTest
+          ls mcc/bin_os3/LibLoad_Test
+          ls mcp/bin_os3/HTMLview.mcp
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: htmlview-os3-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            mcc/bin_os3/*.mcc
+            mcc/bin_os3/SimpleTest
+            mcc/bin_os3/LibLoad_Test
+            mcp/bin_os3/*.mcp
+
+  build-os4:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build mcc
+        uses: docker://sacredbanana/amiga-compiler:ppc-amigaos
+        with:
+          args: sh -c "cd mcc && make clean && make OS=os4"
+      - name: Build mcp
+        uses: docker://sacredbanana/amiga-compiler:ppc-amigaos
+        with:
+          args: sh -c "cd mcp && make clean && make OS=os4"
+      - name: Verify build products
+        run: |
+          set -e
+          ls mcc/bin_os4/HTMLview.mcc
+          ls mcc/bin_os4/SimpleTest
+          ls mcc/bin_os4/LibLoad_Test
+          ls mcp/bin_os4/HTMLview.mcp
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: htmlview-os4-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            mcc/bin_os4/*.mcc
+            mcc/bin_os4/SimpleTest
+            mcc/bin_os4/LibLoad_Test
+            mcp/bin_os4/*.mcp
+
+  build-morphos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build mcc
+        uses: docker://sacredbanana/amiga-compiler:ppc-morphos
+        with:
+          args: sh -c "cd mcc && make clean && make OS=mos"
+      - name: Build mcp
+        uses: docker://sacredbanana/amiga-compiler:ppc-morphos
+        with:
+          args: sh -c "cd mcp && make clean && make OS=mos"
+      - name: Verify build products
+        run: |
+          set -e
+          ls mcc/bin_mos/HTMLview.mcc
+          ls mcc/bin_mos/SimpleTest
+          ls mcc/bin_mos/LibLoad_Test
+          ls mcp/bin_mos/HTMLview.mcp
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: htmlview-morphos-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            mcc/bin_mos/*.mcc
+            mcc/bin_mos/SimpleTest
+            mcc/bin_mos/LibLoad_Test
+            mcp/bin_mos/*.mcp
+
+  release:
+    needs: [build-os3, build-os4, build-morphos]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download all artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: htmlview-*
+          path: artifacts/
+      - name: Package release archives
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF##*/}"
+          mkdir -p release
+          for platform in os3 os4 morphos; do
+            case "$platform" in
+              os3)     bindir=bin_os3 ;;
+              os4)     bindir=bin_os4 ;;
+              morphos) bindir=bin_mos ;;
+            esac
+            src="artifacts/htmlview-${platform}-${GITHUB_SHA}"
+            if [ ! -d "$src" ]; then
+              echo "Missing artifact for $platform at $src" >&2
+              exit 1
+            fi
+            pkg="HTMLview-${tag}-${platform}"
+            mkdir -p "release/${pkg}/mcc" "release/${pkg}/mcp"
+            cp "$src/mcc/${bindir}"/*.mcc         "release/${pkg}/mcc/"
+            cp "$src/mcc/${bindir}"/SimpleTest    "release/${pkg}/mcc/"
+            cp "$src/mcc/${bindir}"/LibLoad_Test  "release/${pkg}/mcc/"
+            cp "$src/mcp/${bindir}"/*.mcp         "release/${pkg}/mcp/"
+            for doc in README COPYING ChangeLog AUTHORS; do
+              [ -f "$doc" ] && cp "$doc" "release/${pkg}/"
+            done
+            (cd release && zip -r "${pkg}.zip" "${pkg}")
+          done
+          ls -la release/
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.zip
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

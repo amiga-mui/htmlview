@@ -50,7 +50,7 @@
 
 #define CLASSINIT
 #define CLASSEXPUNGE
-#define MIN_STACKSIZE 8192
+//#define MIN_STACKSIZE 8192
 
 struct Library *LayersBase = NULL;
 struct Library *KeymapBase = NULL;
@@ -76,6 +76,12 @@ static VOID ClassExpunge(struct Library *base);
 extern void _init(void);
 extern void _fini(void);
 extern ULONG GetHTMLviewDataSize(void);
+
+/* Dummy exit for libnix linkage in shared library. Application links against standard CRT. */
+/* Don't define for MorphOS - libnix.c already provides exit() */
+#if !defined(__MORPHOS__)
+void exit(int s) { (void)s; while(1); }
+#endif
 
 CPPDISPATCHERGATE(_Dispatcher);
 CPPDISPATCHERGATE(ScrollGroupDispatcher);
@@ -117,6 +123,12 @@ static BOOL ClassInit(UNUSED struct Library *base)
   if((CyberGfxBase = OpenLibrary("cybergraphics.library", 40)) &&
     GETINTERFACE(ICyberGfx, struct CyberGfxIFace*, CyberGfxBase))
   {
+    /* CPPDISPATCHERENTRY -- not bare ENTRY -- so MUI calls the asm gate
+     * (gate_<name>) that maps a0/a1/a2 register args to the C++
+     * dispatcher's stack args. With plain ENTRY, NewObject(mcc_Class,
+     * ...) jumps straight into the C++ function with bogus args and
+     * crashes inside intuition.library before our OM_NEW even starts
+     * (PC=0x2C2-style failure on Amidon/MUI 4-5). */
     if((ScrollGroupClass = MUI_CreateCustomClass(NULL, MUIC_Virtgroup, NULL, GetScrollGroupDataSize(), CPPDISPATCHERENTRY(ScrollGroupDispatcher))))
     {
   	  #ifdef USEMUISTRINGS

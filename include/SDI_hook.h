@@ -180,6 +180,9 @@
     {{NULL, NULL}, (HOOKFUNC)HookEntry, (HOOKFUNC)funcname, (APTR)data}
   #define MakeStaticHook(hookname, funcname) static struct Hook hookname =   \
     {{NULL, NULL}, (HOOKFUNC)HookEntry, (HOOKFUNC)funcname, NULL}
+  #define MakeCppHook(hookname, funcname) MakeHook(hookname, funcname)
+  #define MakeCppHookWithData(hookname, funcname, data) MakeHookWithData(hookname, funcname, data)
+  #define MakeStaticCppHook(hookname, funcname) MakeStaticHook(hookname, funcname)
   #define DISPATCHERPROTO(name) ULONG name(struct IClass * cl, Object * obj, \
     Msg msg);                                                                \
     extern const struct SDI_EmulLibEntry Gate_##name
@@ -188,6 +191,7 @@
     ULONG name(struct IClass * cl, Object * obj, Msg msg);                   \
     static ULONG Trampoline_##name(void) {return name((struct IClass *)      \
     REG_A0, (Object *) REG_A2, (Msg) REG_A1);}                               \
+    extern const struct SDI_EmulLibEntry Gate_##name;                        \
     const struct SDI_EmulLibEntry Gate_##name = {SDI_TRAP_LIB, 0,            \
     (APTR) Trampoline_##name};                                               \
     ULONG name(struct IClass * cl, Object * obj, Msg msg)
@@ -247,6 +251,12 @@
     static STDARGS SAVEDS void name(type1 param1, type2 param2)
   #define ENTRY(func) (APTR)&Gate_##func
 
+  // MorphOS-specific CPP dispatcher macros
+  #define CPPDISPATCHERPROTO(name) DISPATCHERPROTO(name)
+  #define CPPDISPATCHER(name) DISPATCHER(name)
+  #define CPPDISPATCHERENTRY(name) ENTRY(name)
+  #define CPPDISPATCHERGATE(name) /* no-op for MorphOS */
+
 #elif defined(__AROS__)
   #include <proto/alib.h>
 
@@ -305,16 +315,23 @@
     // the AmigaOS3 g++ 2.95.3 cannot handle explicit register definitions and
     // hence requires HookEntry() as gate function
     #define MakeCppHook(hookname, funcname) struct Hook hookname = {{NULL, NULL}, \
-      (HOOKFUNC)HookEntry, (HOOKFUNC)funcname, NULL}
+      (ULONG (*)())HookEntry, (ULONG (*)())funcname, NULL}
     #define MakeCppHookWithData(hookname, funcname, data) struct Hook hookname =  \
-      {{NULL, NULL}, (HOOKFUNC)HookEntry, (HOOKFUNC)funcname, (APTR)data}
+      {{NULL, NULL}, (ULONG (*)())HookEntry, (ULONG (*)())funcname, (APTR)data}
     #define MakeStaticCppHook(hookname, funcname) static struct Hook hookname =   \
-      {{NULL, NULL}, (HOOKFUNC)HookEntry, (HOOKFUNC)funcname, NULL}
+      {{NULL, NULL}, (ULONG (*)())HookEntry, (ULONG (*)())funcname, NULL}
   #endif
 
-  #define DISPATCHERPROTO(name) SAVEDS ASM IPTR name(REG(a0,                 \
-    struct IClass * cl), REG(a2, Object * obj), REG(a1, Msg msg))
-  #define DISPATCHER(name) DISPATCHERPROTO(name)
+  #ifdef __cplusplus
+    #define DISPATCHERPROTO(name) extern "C" SAVEDS ASM IPTR name(REG(a0,       \
+      struct IClass * cl), REG(a2, Object * obj), REG(a1, Msg msg))
+    #define DISPATCHER(name) extern "C" SAVEDS ASM IPTR name(REG(a0,           \
+      struct IClass * cl), REG(a2, Object * obj), REG(a1, Msg msg))
+  #else
+    #define DISPATCHERPROTO(name) SAVEDS ASM IPTR name(REG(a0,                 \
+      struct IClass * cl), REG(a2, Object * obj), REG(a1, Msg msg))
+    #define DISPATCHER(name) DISPATCHERPROTO(name)
+  #endif
   #define SDISPATCHER(name) static DISPATCHERPROTO(name)
   #define CROSSCALL1(name, ret, type1, param1)                               \
     static STDARGS SAVEDS ret name(type1 param1)
@@ -326,9 +343,10 @@
     static STDARGS SAVEDS void name(type1 param1, type2 param2)
   #define ENTRY(func) (APTR)func
 
-  #if defined(__amigaos4_)
+  #if defined(__amigaos4__)
     #define CPPDISPATCHERPROTO(name) DISPATCHERPROTO(name)
-    #define CPPDISPATCHER(name)      DISPATCHERPROTO(name)
+    #define CPPDISPATCHER(name)      DISPATCHER(name)
+    #define CPPDISPATCHERGATE(name) /* no-op for OS4 */
     #define CPPDISPATCHERENTRY(name) ENTRY(name)
   #else
     // the AmigaOS3 g++ 2.95.3 cannot handle explicit register definitions and

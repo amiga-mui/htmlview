@@ -5,13 +5,104 @@ MUI HTMLview MCC class - ChangeLog
 $Id$
 $URL$
 
-2016-07-29  Thore Böckelmann <tboeckel@gmx.de>
+2026-05-01  Dimitris Panokostas <midwan@gmail.com>
+
+  * mcc/library.c: register ScrollGroupClass and StringClass via
+    CPPDISPATCHERENTRY() instead of bare ENTRY(). On AmigaOS 3 the
+    bare form passes the raw C++ dispatcher pointer to MUI, which then
+    calls it with cl/obj/msg in registers a0/a2/a1 -- a calling
+    convention the C++ function does not have. The result was a
+    register-convention mismatch that crashed inside intuition.library
+    with PC=0x2C2 the moment any caller tried to instantiate either
+    private class via NewObject(mcc_Class, ...). The main HTMLview
+    class was unaffected because mccinit.c already uses
+    CPPDISPATCHERENTRY for it.
+  * mcc/Dispatcher.cpp: harden the OM_NEW failure path. When
+    AllocSignal(-1) returns -1 we used to call CoerceMethod(cl, obj,
+    OM_DISPOSE), which re-enters our class's OM_DISPOSE against an
+    instance whose parse thread, message port and ParseThreadName are
+    not yet initialised. That tour of uninitialised state was harmless-
+    ish on MUI 3.x but rebooted MUI 4/5 reliably. We now free only
+    what the partial OM_NEW actually allocated (the SharedData) and
+    defer to cl->cl_Super OM_DISPOSE, mirroring the pattern already
+    used a few lines earlier for the SharedData allocation failure.
+    Surfaces as "Error creating MOAI object" instead of a hard reset
+    on signal-saturated tasks.
+  * mcc/Dispatcher.cpp: MUIA_HTMLview_Scrollbars no longer wraps the
+    gadget in a private ScrollGroupClass instance. Class-introspecting
+    callers (RapaGUI / Hollywood) treat the OM_NEW return as "the
+    HTMLview" and only translate their "Contents"/"URL"/etc.
+    properties to MUIA_HTMLview_* when the object actually looks like
+    one. The wrapper broke that detection, silently dropping property
+    writes. Returning the bare gadget always lets the caller's
+    introspection succeed. Apps that previously relied on us auto-
+    wrapping should now wrap externally with MUIC_Scrollgroup; see
+    mcc/SimpleTest.c for the canonical pattern. ScrollGroupClass is
+    still registered for callers that wire it up directly via
+    NewObject(mcc_Class, ...).
+  * mcc/Debug.cpp, mcc/Makefile: DEBUG=1 builds on OS3 used to fail to
+    link with a "multiple definition of kprintf" error -- Debug.cpp
+    defined its own kprintf and -ldebug pulled in another. Guard the
+    Debug.cpp definition with #ifndef DEBUG so it only compiles into
+    release builds, where -ldebug is not linked.
+  * mcc/RapaguiPattern_Test.c: new self-contained test program that
+    mimics the bare creation pattern used by MOAI / RapaGUI hosts
+    (no LoadHook tags, optionally signal-saturated via -burn N, and
+    optionally creating multiple gadgets via -many N). Used during
+    triage to reproduce the AllocSignal-failure path independently of
+    Hollywood. Wired into the OS3/OS4/MorphOS Makefile alongside
+    SimpleTest and LibLoad_Test.
+
+2026-04-20  Dimitris Panokostas <midwan@gmail.com>
+
+  * Release 13.6.
+  * mcc/rev.h, mcp/rev.h: bumped LIB_REVISION to 6, LIB_DATE to
+    20.04.2026, and copyright range to 2005-2026.
+  * .github/workflows/makefile.yml: release job now packages each
+    platform's mcc/mcp binaries into a single versioned zip
+    (HTMLview-<tag>-<platform>.zip) instead of uploading loose
+    files that collided across platforms via merge-multiple.
+    Debug/map artefacts and the test.png are stripped from the
+    release bundle; README, COPYING, ChangeLog and AUTHORS are
+    included.
+
+2026-04-18  Dimitris Panokostas <midwan@gmail.com>
+
+  * mcc/test_image_hook.h: HTTPS support via AmiSSL. The shared test-program
+    image hook now handles https:// URLs and follows http->https redirects
+    (up to five hops). TLS is wrapped through amisslmaster.library +
+    amissl.library (jens-maus AmiSSL 5.27 SDK), using the inline macros
+    against task-local library bases -- no stub lib link and no global
+    AmiSSLBase symbol required. Certificate verification is currently
+    VERIFY_NONE; CA bundle wiring is a follow-up.
+  * mcc/test_image_hook.h: Replaced unbounded sprintf into log buffers with
+    snprintf; a long Location: header or redirect target could otherwise
+    overflow the stack log buffer.
+  * mcc/Makefile: On-demand AmiSSL SDK download (lha xq). HTTPS is enabled
+    for OS3 and OS4 builds; MorphOS stays on plain HTTP.
+  * mcc/SimpleTest.c, mcc/LibLoad_Test.c: Added network-image test entries
+    (plain HTTP from aminet, http->https redirect on amigaworld, direct
+    HTTPS from aminet).
+  * mcc/LibLoad_Test.c: New test program that exercises the same hook as
+    SimpleTest but through dlopen-style library loading, making it easier
+    to verify the shipped HTMLview.mcc on each platform.
+
+2026-04-17  Dimitris Panokostas <midwan@gmail.com>
+
+  * mcc: Fix MorphOS MCP and OS4 MCC build issues; OS4 build now makes
+    -ldebug conditional and stubs kprintf when not building with DEBUG=1;
+    enabled all three platform builds (OS3, OS4, MorphOS) in CI.
+  * mcc/ImageManager.cpp, mcc/IM_Render.cpp, mcc/Dispatcher.cpp: Local
+    image rendering fixes uncovered by the new test programs (decoder
+    handshake, frame cleanup, hook dispatcher wiring on OS4).
+
+2016-07-29  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * mcc: lots of changes to get this beast buildable with our Linux based cross
     compiler again with a mixture of C and C++ code plus explicit 68k register
     definitions which the g++ doesn't know.
 
-2010-09-17  Pär Boberg <pbobbenb@spray.se>
+2010-09-17  Pï¿½r Boberg <pbobbenb@spray.se>
 
   * mcp/locale/swedish.ct: new file generated by FlexCat 2.7.
 
@@ -19,7 +110,7 @@ $URL$
 
   * AUTHORS: added translators section (please check and update missing persons).
 
-2010-05-19  Thore Böckelmann <tboeckel@gmx.de>
+2010-05-19  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * mcp/locale: set some properties.
 
@@ -37,11 +128,11 @@ $URL$
   * include/mccinit.c: RTF_EXTENDED was not set for the MorphOS build making
     revision number ineffective.
 
-2008-03-06  Pär Boberg <pbobbenb@spray.se>
+2008-03-06  Pï¿½r Boberg <pbobbenb@spray.se>
 
   * mcp/locale/swedish.ct: added swedish translation.
 
-2008-02-19  Thore Böckelmann <tboeckel@gmx.de>
+2008-02-19  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * Debug.h: replaced all abort() usages in our ASSERT() macros with the
     respective calls to assert(). This should prevent the MorphOS compile
@@ -60,7 +151,7 @@ $URL$
     annoying if you are using HTMLview in a multitabs application.
     It seems that simply passing a SigBit allocated in the main
     application and letting all the HTMLview MsgPorts using it,
-    solve the whole problem. I tested it in strangé for some days
+    solve the whole problem. I tested it in strangï¿½ for some days
     and it works. It needed, of course to define a new tag.
 
   * I left a very high stack values used to run parsing threads
@@ -180,7 +271,7 @@ $URL$
 
   * mcc: fixed broken compilation due to recent changes.
 
-2007-07-25  Thore Böckelmann <tboeckel@gmx.de>
+2007-07-25  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * #?/library.c: now really uses the 3 parameter version of GETINTERFACE()
     defined in mccinit.c instead of the old obsolete version in mcc_common.h.
@@ -193,7 +284,7 @@ $URL$
 
   * include/mccinit.c: updated to latest 1.7 version
 
-2007-07-24  Thore Böckelmann <tboeckel@gmx.de>
+2007-07-24  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * include/mccinit.c: updated to latest 1.6 version which fixes an unbalanced
     if statement.
@@ -208,7 +299,7 @@ $URL$
   * include/mccinit.c: updated to latest 1.4 version and adapted all our
     library.c files to make use out of the new stack enforcing mechanisms.
 
-2007-06-13  Thore Böckelmann <tboeckel@gmx.de>
+2007-06-13  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * #?/Debug.c: unified the _DPRINTF() functions for all platforms.
 
@@ -220,7 +311,7 @@ $URL$
 2007-06-10  Jens Langner <Jens.Langner@light-speed.de>
 
   * mcp: adapted source to compile with new mccinit.c instead of mccheader.c
-  * misc: integrated a large patch kindly provided by Jörg Strohmayer. Beside
+  * misc: integrated a large patch kindly provided by Jï¿½rg Strohmayer. Beside
     cleaning up the C++/C linkage some cleanups in the library init code should
     make htmlview.mcc less error prone. In addition, some fixes should finally
     enable us to build a running version which we can base our future changes
@@ -228,13 +319,13 @@ $URL$
     as well as integrating Gunther Nikl's image decoders source code into the
     repository as well.
 
-2007-05-29  Thore Böckelmann <tboeckel@gmx.de>
+2007-05-29  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * include/mccheader.c: reworked the LibOpen() and LibClose() functions to
     increment/decrement the lib_Open counter before obtaining the semaphore to
     prevent a possible race condition with LibExpunge().
 
-2007-03-23  Thore Böckelmann <tboeckel@gmx.de>
+2007-03-23  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * #?/Debug.c: fixed wrong final output of debug classes and flags.
 
@@ -294,7 +385,7 @@ $URL$
     cleanly before we begin to hunt bugs.
   * mcc/mcp: replaced all GetAttrs()/get() uses with xget()
 
-2007-03-12  Thore Böckelmann <tboeckel@gmx.de>
+2007-03-12  Thore Bï¿½ckelmann <tboeckel@gmx.de>
 
   * #?/Debug.c: disabling a debug flag was not possible due to a check for the
     '!' at a wrong index.

@@ -20,6 +20,11 @@
 #
 #***************************************************************************/
 
+# Default goal. The $(AMISSL_SDK_READY) rule is defined earlier in the
+# file than `all`, so without this pin `make` on its own would pick the
+# AmiSSL SDK fetch as the default goal instead of a full build.
+.DEFAULT_GOAL := all
+
 ###########################################################################
 # This makefile is a very generic one. It tries to identify both, the host
 # and the target operating system for which YAM should be compiled.
@@ -131,16 +136,33 @@ LOCALE = locale
 # target definition
 MCCTARGET = $(BINDIR)/HTMLview.mcc
 TESTTARGET= $(BINDIR)/HTMLview-Test
+SIMPLETARGET= $(BINDIR)/SimpleTest
+LIBLOADTARGET= $(BINDIR)/LibLoad_Test
+RAPAGUITARGET= $(BINDIR)/RapaguiPattern_Test
+NETHOOKLIB  = $(BINDIR)/libhtmlview_nethook.a
 
 # Common compiler/linker flags
 WARN     = -W -Wall -Wwrite-strings
-OPTFLAGS = -O3 -fomit-frame-pointer -funroll-loops
-DEBUG    = -DDEBUG -O0
-DEBUGSYM = -g -gstabs
-CFLAGS   = -I. -I../mcp -I../include $(CPU) $(WARN) $(OPTFLAGS) \
-           $(DEBUG) $(DEBUGSYM) -c
+OPTFLAGS = -O3 -fomit-frame-pointer
+DEBUG    =
+DEBUGSYM =
+
+ifneq ($(DEBUG),)
+  OPTFLAGS = -O0
+  DEBUGSYM = -g -gstabs
+  CFLAGS   = -I. -I../mcp -I../include $(CPU) $(WARN) $(OPTFLAGS) \
+             -DDEBUG $(DEBUGSYM) -c
+else
+  CFLAGS   = -I. -I../mcp -I../include $(CPU) $(WARN) $(OPTFLAGS) \
+             -DNDEBUG -c
+endif
 LDFLAGS  = $(CPU) $(DEBUGSYM)
 LDLIBS   =
+
+# Per-program extras; populated by the AmiSSL block below.
+TEST_CFLAGS =
+TEST_LDLIBS =
+TEST_DEPS   =
 
 # different options per target OS
 ifeq ($(OS), os4)
@@ -153,14 +175,17 @@ ifeq ($(OS), os4)
   CXX     = ppc-amigaos-g++
   STRIP   = ppc-amigaos-strip
   OBJDUMP = ppc-amigaos-objdump
+  AR      = ppc-amigaos-ar
 
   # Compiler/Linker flags
   CRT      = newlib
   CPU      = -mcpu=powerpc
   WARN     += -Wno-unused-parameter -Wno-narrowing -Wno-sign-compare
   CFLAGS   += -mcrt=$(CRT) -D__USE_INLINE__ -D__NEW_TIMEVAL_DEFINITION_USED__ \
-              -D__USE_CLASSIC_MINTERM__ -Wa,-mregnames -DNO_PPCINLINE_STDARG
-  LDFLAGS  += -mcrt=$(CRT)
+              -D__USE_CLASSIC_MINTERM__ -Wa,-mregnames -DNO_PPCINLINE_STDARG \
+              -fno-exceptions -fno-threadsafe-statics
+  LDFLAGS  += -mcrt=$(CRT) -nostartfiles -Wl,-u,_startu
+  LDLIBS   += -lauto
 
   # additional object files required
   M68KSTUBS = $(OBJDIR)/mccclass_68k.o
@@ -176,13 +201,18 @@ ifeq ($(OS), os3)
   CXX     = m68k-amigaos-g++
   STRIP   = m68k-amigaos-strip
   OBJDUMP = m68k-amigaos-objdump
+  AR      = m68k-amigaos-ar
 
   # Compiler/Linker flags
   CPU	  = -m68020-60 -msoft-float
   WARN    += -Wno-sign-compare
   CFLAGS  += -noixemul -DNO_INLINE_STDARG -D__amigaos3__
-  LDFLAGS += -noixemul
-  LDLIBS  += -ldebug -lmui
+  LDFLAGS += -noixemul -nostartfiles
+  LDLIBS  += -lmui
+  ifneq ($(DEBUG),)
+    LDLIBS += -ldebug
+  endif
+
 
 else
 ifeq ($(OS), mos)
@@ -195,12 +225,16 @@ ifeq ($(OS), mos)
   CXX     = ppc-morphos-g++
   STRIP   = ppc-morphos-strip
   OBJDUMP = ppc-morphos-objdump
+  AR      = ppc-morphos-ar
 
   # Compiler/Linker flags
   CPU     = -mcpu=powerpc
   CFLAGS  += -noixemul -DNO_PPCINLINE_STDARG
-  LDFLAGS += -noixemul
-  LDLIBS  += -ldebug
+  LDFLAGS += -noixemul -nostartfiles -shared
+  ifneq ($(DEBUG),)
+    LDLIBS += -ldebug
+  endif
+
 
 else
 ifeq ($(OS), aros)
@@ -213,6 +247,7 @@ ifeq ($(OS), aros)
   CXX     = i686-aros-g++
   STRIP   = i686-aros-strip
   OBJDUMP = i686-aros-objdump
+  AR      = i686-aros-ar
 
   # Compiler/Linker flags
   CPU     =
@@ -223,10 +258,50 @@ endif
 endif
 
 ###########################################################################
+# AmiSSL SDK — enables HTTPS in SimpleTest / LibLoad_Test.
+#
+# The SDK is downloaded from jens-maus/amissl on first build. Pass
+# USE_AMISSL=0 to disable; the test programs then speak plain HTTP only.
+# No SDK is distributed for MorphOS, so USE_AMISSL is forced off there.
+
+AMISSL_VERSION ?= 5.27
+AMISSL_SDK_DIR ?= amissl_sdk
+AMISSL_SDK_READY = $(AMISSL_SDK_DIR)/.ready
+AMISSL_INC = $(AMISSL_SDK_DIR)/AmiSSL/Developer/include
+AMISSL_URL = https://github.com/jens-maus/amissl/releases/download/$(AMISSL_VERSION)/AmiSSL-$(AMISSL_VERSION)-SDK.lha
+
+ifeq ($(OS), os3)
+  AMISSL_LIBDIR = $(AMISSL_SDK_DIR)/AmiSSL/Developer/lib/AmigaOS3
+  USE_AMISSL ?= 1
+else ifeq ($(OS), os4)
+  AMISSL_LIBDIR = $(AMISSL_SDK_DIR)/AmiSSL/Developer/lib/AmigaOS4/newlib
+  USE_AMISSL ?= 1
+else
+  USE_AMISSL = 0
+endif
+
+ifeq ($(USE_AMISSL), 1)
+  # Headers only: the inline macros in <inline/amissl.h> dispatch through
+  # a task-local library base, so no stub lib (libamisslstubs.a) is needed
+  # and there are no global AmiSSLBase / AmiSSLMasterBase symbols to
+  # satisfy at link time.
+  TEST_CFLAGS += -DHAVE_AMISSL -I$(AMISSL_INC)
+  TEST_DEPS   += $(AMISSL_SDK_READY)
+endif
+
+$(AMISSL_SDK_READY):
+	@echo "  GET   AmiSSL SDK $(AMISSL_VERSION)"
+	@mkdir -p $(AMISSL_SDK_DIR)
+	@cd $(AMISSL_SDK_DIR) && curl -fsSL -o sdk.lha "$(AMISSL_URL)"
+	@cd $(AMISSL_SDK_DIR) && lha xq sdk.lha && rm -f sdk.lha
+	@touch $@
+
+###########################################################################
 # Here starts all stuff that is common for all target platforms and
 # hosts.
 
 MCCOBJS = \
+          $(OBJDIR)/crtclasses_begin.o \
           $(OBJDIR)/library.o \
           $(OBJDIR)/library_cpp.o \
           $(OBJDIR)/ctor_dtor.o \
@@ -302,9 +377,10 @@ MCCOBJS = \
           $(OBJDIR)/TernaryTrees.o \
           $(OBJDIR)/URLHandling.o \
           $(OBJDIR)/StringClass.o \
-          $(OBJDIR)/Debug.o
+          $(OBJDIR)/Debug.o \
+          $(OBJDIR)/crtclasses_end.o
 
-TESTOBJS= $(OBJDIR)/HTMLview-Test.o \
+TESTOBJS= $(OBJDIR)/library_cpp.o \
           $(OBJDIR)/library_cpp.o \
           $(OBJDIR)/ctor_dtor.o \
           $(OBJDIR)/classes/AClass.o \
@@ -389,18 +465,31 @@ TESTOBJS += \
           $(OBJDIR)/vastubs.o
 endif
 
+ifeq ($(OS), os4)
+MCCOBJS += $(M68KSTUBS)
+endif
+
 # available catalog translations
 CATALOGS = $(LOCALE)/deutsch.catalog
 
 #
 
-all: $(BINDIR) $(OBJDIR) $(MCCTARGET) $(TESTTARGET)
+# Build test programs for all platforms
+all: $(BINDIR) $(OBJDIR) $(MCCTARGET) $(NETHOOKLIB) $(SIMPLETARGET) $(LIBLOADTARGET) $(RAPAGUITARGET) $(BINDIR)/test.png
 
 # make the object directories
 $(OBJDIR):
 	@echo "  MKDIR $@"
 	@$(MKDIR) $(OBJDIR)
 	@$(MKDIR) $(OBJDIR)/classes
+	@$(MKDIR) $(OBJDIR)/net_hook
+
+# Order-only prereq used by sources in subdirectories. Needed because the
+# $(OBJDIR) rule above only fires when $(OBJDIR) itself doesn't exist, so
+# reusing an existing $(OBJDIR) from a prior build would otherwise leave
+# the net_hook subdir missing.
+$(OBJDIR)/net_hook:
+	@$(MKDIR) $(OBJDIR)/net_hook
 
 # make the binary directories
 $(BINDIR):
@@ -421,17 +510,74 @@ $(OBJDIR)/mccclass_68k.o: ../include/mccclass_68k.c
 	@echo "  CC    $<"
 	@$(CC) $(CFLAGS) $< -o $@
 
+# The net hook library carries all HTTP/TLS/AmiSSL glue. Test programs
+# just #include <net_hook/htmlview_nethook.h> and link against it.
+$(OBJDIR)/net_hook/htmlview_nethook.o: net_hook/htmlview_nethook.c \
+    net_hook/htmlview_nethook.h HTMLview_mcc.h $(TEST_DEPS) | $(OBJDIR)/net_hook
+	@echo "  CC    $<"
+	@$(CC) $(CFLAGS) $(TEST_CFLAGS) $< -o $@
+
+$(NETHOOKLIB): $(OBJDIR)/net_hook/htmlview_nethook.o | $(BINDIR)
+	@echo "  AR    $@"
+	@$(AR) rcs $@ $^
+
+$(OBJDIR)/SimpleTest.o: SimpleTest.c net_hook/htmlview_nethook.h
+	@echo "  CC    $<"
+	@$(CC) $(CFLAGS) $< -o $@
+
+$(OBJDIR)/LibLoad_Test.o: LibLoad_Test.c net_hook/htmlview_nethook.h
+	@echo "  CC    $<"
+	@$(CC) $(CFLAGS) $< -o $@
+
+# RapaguiPattern_Test does not pull in the net hook -- it deliberately
+# uses the built-in DefaultLoadHook to mirror RapaGUI's bare creation.
+$(OBJDIR)/RapaguiPattern_Test.o: RapaguiPattern_Test.c HTMLview_mcc.h
+	@echo "  CC    $<"
+	@$(CC) $(CFLAGS) $< -o $@
+
 #
 
-$(MCCTARGET): $(M68KSTUBS) $(MCCOBJS)
+# Link against all MCC objects EXCEPT library.o (globals conflict)
+LIBOBJS = $(filter-out $(OBJDIR)/library.o $(OBJDIR)/crtclasses_begin.o $(OBJDIR)/crtclasses_end.o, $(MCCOBJS))
+
+
+$(SIMPLETARGET): $(OBJDIR)/SimpleTest.o $(NETHOOKLIB)
 	@echo "  LD    $@"
-	@$(CXX) -nostartfiles $(LDFLAGS) -o $@.debug $(MCCOBJS) $(M68KSTUBS) $(LDLIBS) -Wl,-Map,$@.map
+ifneq (,$(DEBUG))
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/SimpleTest.o -L$(BINDIR) -lhtmlview_nethook $(LDLIBS) $(TEST_LDLIBS) -ldebug -Wl,-Map,$@.map
+else
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/SimpleTest.o -L$(BINDIR) -lhtmlview_nethook $(LDLIBS) $(TEST_LDLIBS) -Wl,-Map,$@.map
+endif
 	@$(STRIP) --preserve-dates -R.comment -R.sdata2 -S -o $@ $@.debug
 
-$(TESTTARGET): $(TESTOBJS) $(OBJDIR)/HTMLview-Test.o
+$(LIBLOADTARGET): $(OBJDIR)/LibLoad_Test.o $(NETHOOKLIB)
 	@echo "  LD    $@"
-	@$(CXX) $(LDFLAGS) -o $@.debug $(TESTOBJS) $(LDLIBS) -Wl,-Map,$@.map
+ifneq (,$(DEBUG))
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/LibLoad_Test.o -L$(BINDIR) -lhtmlview_nethook $(LDLIBS) $(TEST_LDLIBS) -ldebug -Wl,-Map,$@.map
+else
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/LibLoad_Test.o -L$(BINDIR) -lhtmlview_nethook $(LDLIBS) $(TEST_LDLIBS) -Wl,-Map,$@.map
+endif
 	@$(STRIP) --preserve-dates -R.comment -R.sdata2 -S -o $@ $@.debug
+
+$(RAPAGUITARGET): $(OBJDIR)/RapaguiPattern_Test.o
+	@echo "  LD    $@"
+ifneq (,$(DEBUG))
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/RapaguiPattern_Test.o $(LDLIBS) -ldebug -Wl,-Map,$@.map
+else
+	@$(CXX) $(filter-out -nostartfiles,$(LDFLAGS)) -o $@.debug $(OBJDIR)/RapaguiPattern_Test.o $(LDLIBS) -Wl,-Map,$@.map
+endif
+	@$(STRIP) --preserve-dates -R.comment -R.sdata2 -S -o $@ $@.debug
+
+
+$(MCCTARGET) : $(MCCOBJS)
+	@echo "  LD    $@"
+	@$(CXX) $(LDFLAGS) -o $@.debug $(MCCOBJS) $(LDLIBS) -Wl,-Map,$@.map
+	@$(STRIP) --preserve-dates -R.comment -R.sdata2 -S -o $@ $@.debug
+
+# Copy the sample PNG used by the two test programs into the binary dir.
+$(BINDIR)/test.png: testdata/test.png | $(BINDIR)
+	@echo "  CP    $@"
+	@cp testdata/test.png $@
 
 $(OBJDIR)/library.o: library.c ../include/mccinit.c \
   HTMLview_mcc.h private.h rev.h
@@ -458,6 +604,10 @@ catalogs: $(CATALOGS)
 clean:
 	-$(RM) $(MCCTARGET) $(MCCTARGET).debug $(MCCTARGET).map
 	-$(RM) $(TESTTARGET) $(TESTTARGET).debug $(TESTTARGET).map
+	-$(RM) $(SIMPLETARGET) $(SIMPLETARGET).debug $(SIMPLETARGET).map
+	-$(RM) $(LIBLOADTARGET) $(LIBLOADTARGET).debug $(LIBLOADTARGET).map
+	-$(RM) $(RAPAGUITARGET) $(RAPAGUITARGET).debug $(RAPAGUITARGET).map
+	-$(RM) $(NETHOOKLIB) $(OBJDIR)/net_hook/htmlview_nethook.o
 	-$(RM) $(MCCOBJS) $(TESTOBJS) $(M68KSTUBS)
 
 .PHONY: distclean

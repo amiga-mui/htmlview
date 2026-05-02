@@ -145,7 +145,7 @@ void *cantFailMalloc(size_t size)
 
 /*******************************************************************/
 
-APTR operator new(std::size_t bytes,const std::nothrow_t&) throw()
+APTR operator new(std::size_t bytes, const std::nothrow_t&) noexcept
 {
 /*  {
     ULONG f;
@@ -165,7 +165,7 @@ APTR operator new(std::size_t bytes,const std::nothrow_t&) throw()
 
 /*******************************************************************/
 
-void *operator new[](std::size_t bytes, const std::nothrow_t&) throw()
+void *operator new[](std::size_t bytes, const std::nothrow_t&) noexcept
 {
   /*{
     ULONG f;
@@ -185,13 +185,13 @@ void *operator new[](std::size_t bytes, const std::nothrow_t&) throw()
 
 /*******************************************************************/
 
-APTR operator new(size_t bytes) throw()
+void* operator new(std::size_t bytes)
 {
   //NewRawDoFmt("......!!! New %ld\n",(void * (*)(void *, UBYTE))1,NULL,bytes);
   return _MALLOC(bytes);
 }
 
-void* operator new[](size_t t) throw ()
+void* operator new[](std::size_t t)
 {
   //NewRawDoFmt("......!!! New[] %ld\n",(void * (*)(void *, UBYTE))1,NULL,t);
   return operator new(t);
@@ -253,7 +253,10 @@ void FreeVecPooled(APTR pool, APTR mem)
 }
 #endif
 
-CONSTRUCTOR(InitMem, 10)
+extern "C" void kprintf(const char *fmt, ...);
+
+/* Called explicitly from _init() in ctor_dtor.c */
+extern "C" void InitMemoryPool(void)
 {
   #ifndef __MORPHOS__
 	  #if defined(__amigaos4__)
@@ -273,7 +276,8 @@ CONSTRUCTOR(InitMem, 10)
   #endif
 }
 
-DESTRUCTOR(CleanupMem, 10)
+/* Called explicitly from _fini() in ctor_dtor.c */
+extern "C" void CleanupMemoryPool(void)
 {
   if(MemoryPool)
   {

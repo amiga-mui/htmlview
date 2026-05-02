@@ -2,7 +2,7 @@
 
  HTMLview.mcc - HTMLview MUI Custom Class
  Copyright (C) 1997-2000 Allan Odgaard
- Copyright (C) 2005-2007 by HTMLview.mcc Open Source Team
+ Copyright (C) 2023-2026 Dimitris Panokostas <midwan@gmail.com>
 
  This library is free software; you can redistribute it and/or
  modify it under the terms of the GNU Lesser General Public
@@ -21,10 +21,10 @@
 ***************************************************************************/
 
 #define LIB_VERSION    13
-#define LIB_REVISION   4
+#define LIB_REVISION   8
 
-#define LIB_REV_STRING "13.4"
-#define LIB_DATE       "20.12.2007"
+#define LIB_REV_STRING "13.8"
+#define LIB_DATE       "02.05.2026"
 
 #if defined(__PPC__)
   #if defined(__MORPHOS__)
@@ -44,4 +44,4 @@
   #define CPU ""
 #endif
 
-#define LIB_COPYRIGHT  "Copyright (C) 2005-2007 HTMLview.mcc Open Source Team"
+#define LIB_COPYRIGHT  "Copyright (C) 2023-2026 Dimitris Panokostas"

@@ -97,7 +97,10 @@ HOOKPROTONHNO(DefaultLoadFunc, ULONG, struct HTMLview_LoadMsg* lmsg)
   {
     case HTMLview_Open:
     {
-      STRPTR file = lmsg->lm_Params.lm_Open.URL+7;
+      STRPTR url = lmsg->lm_Params.lm_Open.URL;
+      STRPTR file = url;
+      if(!strncmp(url, "file://", 7))
+        file = url + 7;
       APTR result = lmsg->lm_Userdata = (APTR)Open(file, MODE_OLDFILE);
       return((ULONG)result);
     }
@@ -331,27 +334,35 @@ CPPDISPATCHER(_Dispatcher)
 
           sprintf(data->ParseThreadName, "HTMLview ParseThread 0x%08lx", (ULONG)obj);
 
-          if((tag = FindTagItem(MUIA_HTMLview_Scrollbars, nmsg->ops_AttrList)))
-          {
-            D(DBF_STARTUP, "creating scollgroupclass object...");
+          /* MUIA_HTMLview_Scrollbars used to wrap the gadget in a
+           * private ScrollGroupClass. That confused class-introspecting
+           * callers like RapaGUI/Hollywood, whose MOAI "Contents" setter
+           * silently dropped writes because the wrapper didn't look like
+           * an HTMLview. Returning the bare gadget always lets the
+           * caller see our real class. Callers that previously relied
+           * on the auto-wrapper for scrollbars need to wrap externally
+           * with MUIC_Scrollgroup -- SimpleTest.c shows the pattern. */
+          D(DBF_STARTUP, "created HTMLview object.");
 
-            return (ULONG)NewObject(ScrollGroupClass->mcc_Class, NULL,
-                                    MUIA_ScrollGroup_Scrolling,  tag->ti_Data,
-                                    MUIA_ScrollGroup_HTMLview,   obj,
-                                    TAG_DONE);
-          }
-          else
-          {
-            D(DBF_STARTUP, "created HTMLview object.");
-
-            RETURN(obj);
-            return((ULONG)obj);
-          }
+          RETURN(obj);
+          return((ULONG)obj);
         }
         else
         {
 		  D(DBF_STARTUP, "MsgPort NOT Created!!");
-          CoerceMethod(cl, obj, OM_DISPOSE);
+          /* Our own OM_DISPOSE assumes a fully-constructed instance
+           * (parse thread alive, MessagePort wired up, ParseThreadName
+           * filled, ...). Calling it on this half-built object touches
+           * uninitialised state and reboots the machine on MUI 4+
+           * (PC=0x2C2-style crash via a corrupt member). Instead, free
+           * only what we did set up and defer to the super class. */
+          if(data->Flags & FLG_RootObj)
+          {
+            delete data->Share;
+            data->Share = NULL;
+            data->Flags &= ~FLG_RootObj;
+          }
+          CoerceMethod(cl->cl_Super, obj, OM_DISPOSE);
         }
       }
     }
@@ -579,13 +590,22 @@ CPPDISPATCHER(_Dispatcher)
 
 	  	if (l>r || t>b) return 0;
 
-  		if (!(l==_mleft(obj) && t==_mtop(obj) && r==_mright(obj) && b==_mbottom(obj)))
+        /* MUI 3.x (muimaster.library v20 = MUI 3.9, v19 = MUI 3.8) calls
+        ** MUIM_Backfill with bounds that can extend outside the gadget,
+        ** which makes us paint over our siblings ("stuntzi hack").
+        ** MUI 4+ (v21+) calls Backfill correctly with partial regions
+        ** inside the gadget; applying the equality guard there would
+        ** skip every render and produce the blue checkerboard pattern.
+        */
+        if (MUIMasterBase->lib_Version <= 20)
         {
-	        D(DBF_ALWAYS, "HTMLview: %ld %ld, %ld %ld, %ld %ld, %ld %ld",
-  		  	l,_mleft(obj),t,_mtop(obj),r,_mright(obj),b,_mbottom(obj));
-
+          if (!(l==_mleft(obj) && t==_mtop(obj) && r==_mright(obj) && b==_mbottom(obj)))
+          {
+            D(DBF_ALWAYS, "HTMLview: %ld %ld, %ld %ld, %ld %ld, %ld %ld",
+              l,_mleft(obj),t,_mtop(obj),r,_mright(obj),b,_mbottom(obj));
             return 0;
           }
+        }
 	  }
 
       struct RastPort *rp = _rp(obj);
@@ -972,7 +992,7 @@ CPPDISPATCHER(_Dispatcher)
               if(!(data->Flags & FLG_HostObjNotUsed))
               {
                 delete data->Local;
-                data->Local = new (std::nothrow) char[strlen(url+baselen+pagelen)];
+                data->Local = new (std::nothrow) char[strlen(url+baselen+pagelen)+1];
                 if (!data->Local) return 0;
                 strcpy(data->Local, url+baselen+pagelen+1);
               }
@@ -1011,7 +1031,7 @@ CPPDISPATCHER(_Dispatcher)
 
       STRPTR url = new (std::nothrow) char[strlen(pmsg->URL)+20];
       if (!url) return 0;
-      sprintf(url, "%s?{%lu}¿", pmsg->URL, data->PageID);
+      sprintf(url, "%s?{%lu}ï¿½", pmsg->URL, data->PageID);
 
       SetAttrs(data->Share->Obj,
           MUIA_HTMLview_ClickedURL, (ULONG)pmsg->URL,
@@ -1041,7 +1061,7 @@ CPPDISPATCHER(_Dispatcher)
       sprintf(str_args, "%lx", (ULONG)args);*/
 
       data->ParseThread = CreateNewProcTags(
-        NP_Entry,     (ULONG)ENTRY(ParseThread),
+        NP_Entry,     (ULONG)ParseThread,
         NP_Name,      (ULONG)data->ParseThreadName,
         #if !defined(__MORPHOS__)
         NP_StackSize, 512*1024,
